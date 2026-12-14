@@ -40,6 +40,17 @@ def verify(vtx, state, verifying_key, rs):
         targetalh)
     if not verifies:
         raise exceptions.ErrCorruptedData
+    provenHeader = dualProof.targetTxHeader if state.txId <= vtx.tx.header.id else dualProof.sourceTxHeader
+    # v0 entry digests are not length-prefixed, so a short hValue could shift bytes into the key
+    if vtx.tx.header.nentries != len(vtx.tx.entries) or any(len(e.hValue) != 32 for e in vtx.tx.entries):
+        raise exceptions.ErrCorruptedData
+    try:
+        tx = schema.TxFromProto(vtx.tx)
+    except Exception:
+        raise exceptions.ErrCorruptedData
+    # TxFromProto recomputes eh from the entries, so Alh binds them too
+    if tx.header.Alh() != provenHeader.Alh():
+        raise exceptions.ErrCorruptedData
     newstate = State(
         db=state.db,
         txId=targetid,
@@ -69,4 +80,6 @@ def call(service: schema_pb2_grpc.ImmuServiceStub, rs: RootService, tx: int, ver
         if hasattr(e, 'details') and e.details() == 'tx not found':
             return None
         raise e
+    if vtx.tx.header.id != tx:
+        raise exceptions.ErrCorruptedData
     return verify(vtx, state, verifying_key, rs)
